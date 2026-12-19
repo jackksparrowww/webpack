@@ -1101,6 +1101,63 @@ describe("WorkerPool", () => {
 			await pool.end();
 		});
 
+		it("keeps a keyed worker warm for queued bound calls under idle memory recycling", async () => {
+			const pool = createThreadPool({
+				max: 1,
+				idleTimeout: 60000,
+				idleMemoryLimit: 0
+			});
+			const flags = new Int32Array(new SharedArrayBuffer(8));
+			const first = pool.runJob(TARGET, "waitForSignal", [flags], {
+				key: "a"
+			});
+			await waitFor(() => Atomics.load(flags, 0) === 1);
+			const second = pool.runJob(TARGET, "info", [], { key: "a" });
+			const third = pool.runJob(TARGET, "info", [], { key: "a" });
+			expect(pool._workerQueues.size).toBe(1);
+			expect(pool.stats).toMatchObject({ running: 1, queued: 2 });
+			Atomics.store(flags, 1, 1);
+			const [firstInfo, secondInfo, thirdInfo] = await Promise.all([
+				first,
+				second,
+				third
+			]);
+			expect(secondInfo).toEqual(firstInfo);
+			expect(thirdInfo).toEqual(firstInfo);
+			expect(pool.stats.spawned).toBe(1);
+			expect(pool._workerQueues.size).toBe(0);
+			await pool.end();
+		});
+
+		it("recycles a keyed worker once its queued bound calls drain with idle memory limit zero", async () => {
+			const pool = createThreadPool({
+				max: 1,
+				idleTimeout: 60000,
+				idleMemoryLimit: 0
+			});
+			const flags = new Int32Array(new SharedArrayBuffer(8));
+			const first = /** @type {Promise<{ threadId: number }>} */ (
+				pool.runJob(TARGET, "waitForSignal", [flags], { key: "a" })
+			);
+			await waitFor(() => Atomics.load(flags, 0) === 1);
+			const second = /** @type {Promise<{ threadId: number }>} */ (
+				pool.runJob(TARGET, "info", [], { key: "a" })
+			);
+			expect(pool._workerQueues.size).toBe(1);
+			Atomics.store(flags, 1, 1);
+			const [firstInfo, secondInfo] = await Promise.all([first, second]);
+			expect(secondInfo).toEqual(firstInfo);
+			// the deferred recycle resumes once the queued bound call settles
+			await waitFor(() => pool.stats.workers === 0);
+			expect(pool._keys.size).toBe(0);
+			const third = /** @type {{ threadId: number }} */ (
+				await pool.runJob(TARGET, "info", [], { key: "a" })
+			);
+			expect(third.threadId).not.toBe(firstInfo.threadId);
+			expect(pool.stats.spawned).toBe(2);
+			await pool.end();
+		});
+
 		it("keeps a worker when idle memory recycling is disabled", async () => {
 			const pool = createThreadPool({ max: 1, idleTimeout: 60000 });
 			const first = /** @type {{ threadId: number }} */ (
@@ -3099,6 +3156,41 @@ describe("WorkerPool", () => {
 				expect(await second).toEqual(firstInfo);
 				expect(otherInfo).not.toEqual(firstInfo);
 			});
+			try {
+				await run(compiler);
+			} finally {
+				Atomics.store(flags, 1, 1);
+				const settled = Promise.all(calls.map((call) => call.catch(() => {})));
+				await close(compiler);
+				await settled;
+			}
+		});
+
+		it("keeps a keyed worker warm for queued calls across a build with idle memory limit zero", async () => {
+			const flags = new Int32Array(new SharedArrayBuffer(8));
+			/** @type {Promise<CloneableValue>[]} */
+			const calls = [];
+			const compiler = createCompiler(async (compiler) => {
+				const keyed = compiler.worker(TARGET, {
+					computeWorkerKey: () => "a"
+				});
+				keyed._pool.options.idleMemoryLimit = 0;
+				const first = /** @type {Promise<{ threadId: number }>} */ (
+					keyed.run("waitForSignal", flags)
+				);
+				calls.push(first);
+				await waitFor(() => Atomics.load(flags, 0) === 1);
+				const second = /** @type {Promise<{ threadId: number }>} */ (
+					keyed.run("info")
+				);
+				calls.push(second);
+				expect(keyed._pool.stats).toMatchObject({ running: 1, queued: 1 });
+				Atomics.store(flags, 1, 1);
+				const [firstInfo, secondInfo] = await Promise.all([first, second]);
+				expect(secondInfo).toEqual(firstInfo);
+				expect(keyed._pool.stats.spawned).toBe(1);
+			});
+			compiler.options.experiments.threads = { max: 1 };
 			try {
 				await run(compiler);
 			} finally {
