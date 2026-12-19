@@ -45452,6 +45452,7 @@ declare namespace exports {
 				text: string
 			) => undefined | { encoding: string; text: string };
 			export let encodePage: (text: string, encoding: string) => string;
+			export let encodingOf: (text: string) => undefined | string;
 			export let lacksCharacter: (text: string, encoding: string) => boolean;
 		}
 		export { LazySet, SortableSet, RequestShortener };
