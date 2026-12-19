@@ -3869,6 +3869,37 @@ describe("CssSyntax — node path edits", () => {
 		).toBe("a{--x:a 3 4;b:c}");
 	});
 
+	it("sets a dimension's name whose unit was written with an escape", () => {
+		// The unit `\65 m` decodes to `em` (2 characters), while its raw source
+		// is 5: slicing the number off as `end - unitOf(n).length` leaves the
+		// escape in the number, so `setName` wrote `1\65px` (read back as `epx`)
+		// and `setName("em")` wrote `1\65em` (read back as a different unit).
+		// Slicing at the unit's raw source start keeps the escape out of the
+		// number, so the renamed dimension reads back as written.
+		const escaped = fixture(
+			"css",
+			"css-syntax-node-path-edits-sets-a-dimension-s-name-whose-unit-was-escaped"
+		);
+		expect(
+			print(escaped, {
+				[NodeType.Dimension]: (path) => {
+					expect(path.name()).toBe("em");
+					expect(path.value()).toBe(1);
+					path.setName("px");
+					expect(path.name()).toBe("px");
+				}
+			})
+		).toBe("a{width:1px}");
+		expect(
+			print(escaped, {
+				[NodeType.Dimension]: (path) => {
+					path.setName("em");
+					expect(path.name()).toBe("em");
+				}
+			})
+		).toBe("a{width:1em}");
+	});
+
 	it("sets the value of each token type, which reads back", () => {
 		/** @type {(string | number)[]} */
 		const seen = [];
