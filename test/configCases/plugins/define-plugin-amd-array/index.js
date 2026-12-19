@@ -46,3 +46,7 @@ it("should load a defined define array whose item offsets fall in its name", () 
 it("should load a defined define array whose item offsets equal its name", () => {
 	expect(require("./exact")).toBe("a");
 });
+
+it("should surface a build error and throw at runtime for a defined define array with a non-string item", () => {
+	expect(() => require("./bad-define")).toThrow();
+});
