@@ -628,6 +628,84 @@ describe("Markdown heading edits", () => {
 			});
 		expect(result.code).toBe("### body");
 	});
+
+	it.each(["beautify", "minify"])(
+		"rejects growing a multi-line setext heading beyond depth two in %s",
+		(mode) => {
+			const source = fixture("markdown", "editor-setext-multiline").trimEnd();
+			const result = new SourceProcessor()
+				.use({
+					[NodeType.Heading]: (path) => {
+						expect(() => path.setValue(3)).toThrow(/follows from syntax/);
+					}
+				})
+				.process(source, { mode });
+			// The refused edit leaves the tree where it stood: the heading keeps
+			// its setext spelling and its second line is not demoted to a paragraph.
+			expect(result.code).toBe(source);
+			const reprinted = new SourceProcessor().use({}).process(source, {
+				mode
+			}).code;
+			expect(reprinted).toBe(source);
+			const root = parseMarkdown(result.code);
+			expect(parser.A.childCount(root)).toBe(2);
+			const heading = parser.A.child(0, root);
+			expect(parser.A.type(heading)).toBe(NodeType.Heading);
+			expect(parser.A.value(heading)).toBe(1);
+			expect(parser.A.flag(parser.Flag.setext, heading)).toBe(true);
+			const paragraph = parser.A.child(1, root);
+			expect(parser.A.type(paragraph)).toBe(NodeType.Paragraph);
+		}
+	);
+
+	it.each(["beautify", "minify"])(
+		"rejects growing a hard-break setext heading beyond depth two in %s",
+		(mode) => {
+			const source = fixture("markdown", "editor-setext-hard-break").trimEnd();
+			const result = new SourceProcessor()
+				.use({
+					[NodeType.Heading]: (path) => {
+						expect(() => path.setValue(3)).toThrow(/follows from syntax/);
+					}
+				})
+				.process(source, { mode });
+			expect(result.code).toBe(source);
+		}
+	);
+
+	it.each(["beautify", "minify"])(
+		"keeps a multi-line setext heading when its depth stays at most two in %s",
+		(mode) => {
+			const source = fixture("markdown", "editor-setext-multiline").trimEnd();
+			const result = new SourceProcessor()
+				.use({
+					[NodeType.Heading]: (path) => path.setValue(2)
+				})
+				.process(source, { mode });
+			expect(result.code).toBe("Title line one\nline two\n---\n\nbody");
+			const root = parseMarkdown(result.code);
+			const heading = parser.A.child(0, root);
+			expect(parser.A.type(heading)).toBe(NodeType.Heading);
+			expect(parser.A.value(heading)).toBe(2);
+			expect(parser.A.flag(parser.Flag.setext, heading)).toBe(true);
+		}
+	);
+
+	it("leaves a multi-line setext heading where it stood after refusing depth two", () => {
+		const source = fixture("markdown", "editor-setext-multiline").trimEnd();
+		const tree = new SourceProcessor().process(source, {
+			tree: true
+		}).tree;
+		expect(() =>
+			new SourceProcessor()
+				.use({ [NodeType.Heading]: (path) => path.setValue(3) })
+				.process(tree, { mode: "beautify" })
+		).toThrow(/follows from syntax/);
+		expect(
+			new SourceProcessor().use({}).process(tree, { mode: "beautify" }).code
+		).toBe(source);
+		tree.release();
+	});
 });
 
 describe("Markdown printed nodes", () => {
