@@ -1081,6 +1081,7 @@ describe("htmlMinify — a srcdoc document", () => {
 
 describe("htmlMinify — a page in another encoding", () => {
 	const htmlMinify = require("../../../lib/html/htmlMinify");
+	const { encodeDocument } = require("../../../lib/html/documentEncoding");
 	const util = require("util");
 
 	// Shift_JIS only where the runtime decodes it
@@ -1092,6 +1093,16 @@ describe("htmlMinify — a page in another encoding", () => {
 		}
 	})();
 	const itShiftJis = decodesShiftJis ? it : it.skip;
+	// windows-1252 is ASCII-compatible; its name and lack of U+65E5 are what the
+	// guard under test needs, so the case runs wherever the runtime decodes it.
+	const decodesWindows1252 = (() => {
+		try {
+			return new util.TextDecoder("windows-1252").encoding === "windows-1252";
+		} catch (_err) {
+			return false;
+		}
+	})();
+	const itWindows1252 = decodesWindows1252 ? it : it.skip;
 
 	/**
 	 * @param {string} name the fixture's name past the shared prefix
@@ -1145,6 +1156,80 @@ describe("htmlMinify — a page in another encoding", () => {
 				sjis(
 					'<meta charset=shift_jis><script>var a = "\\u00e9", b = "日本"</script><script>var c="ぜひ"</script>'
 				)
+			);
+		}
+	);
+
+	// A page that declares a legacy encoding but whose bytes are pure printable
+	// ASCII without `&` left the guard disarmed: `inAnotherEncoding` was false, so
+	// `pageEncoding` stayed `undefined` and `fitsPage` short-circuited to accept a
+	// raw character the encoding lacks inside a `<script>`/`<style>` body, where
+	// the reference written at asset time would be literal text, not the character.
+
+	itWindows1252(
+		"keeps a script body of an ASCII-only page as written where its answer needs a character the encoding lacks",
+		async () => {
+			// Pure printable ASCII without `&`: the body holds the six-character
+			// escape `\u65E5`, which a JS minimizer unescapes to the raw 日 (U+65E5),
+			// a character windows-1252 has no byte for.
+			const source =
+				'<meta charset="windows-1252"><script>alert("\\u65E5")</script>';
+			const result = await htmlMinify({ "page.html": source }, undefined, {
+				renderEmbeddedSource: (source) => source.replace("\\u65E5", "\u65E5")
+			});
+			expect(result.warnings).toBeUndefined();
+			// The unescaped answer is declined; the body keeps its escape.
+			expect(result.code).toBe(
+				'<meta charset=windows-1252><script>alert("\\u65E5")</script>'
+			);
+			expect(result.code).not.toContain("\u65E5");
+		}
+	);
+
+	itWindows1252(
+		"writes no character reference inside a script body of an ASCII-only page at asset time",
+		async () => {
+			const source =
+				'<meta charset="windows-1252"><script>alert("\\u65E5")</script>';
+			const { code } = await htmlMinify({ "page.html": source }, undefined, {
+				renderEmbeddedSource: (source) => source.replace("\\u65E5", "\u65E5")
+			});
+			// The asset-write step (HtmlModulesPlugin) re-encodes the whole document;
+			// a character the encoding lacks becomes a reference, literal text in a
+			// body. The guard's decline keeps the escape, so the body is unchanged.
+			const written = encodeDocument(code, "windows-1252").toString("latin1");
+			expect(written).toBe(code);
+			expect(written).toContain('alert("\\u65E5")');
+			expect(written).not.toContain("&#x65e5;");
+		}
+	);
+
+	itWindows1252(
+		"still accepts a renderer answer an ASCII-only legacy page can hold",
+		async () => {
+			// `é` (U+00E9) is a character windows-1252 has, so the guard accepts it.
+			const source =
+				'<meta charset="windows-1252"><script>alert("\\u65E5")</script>';
+			const result = await htmlMinify({ "page.html": source }, undefined, {
+				renderEmbeddedSource: (source) => source.replace("\\u65E5", "\u00E9")
+			});
+			expect(result.code).toBe(
+				'<meta charset=windows-1252><script>alert("\u00E9")</script>'
+			);
+		}
+	);
+
+	itWindows1252(
+		"minifies the markup of an ASCII-only legacy page without a warning",
+		async () => {
+			// No byte leaves printable ASCII and no `&`: the page once skipped the
+			// whole decode/encode setup. It is still minified, with no warning.
+			const source =
+				'<!DOCTYPE html><meta charset="windows-1252"><!-- c --><b>x</b>';
+			const result = await htmlMinify({ "page.html": source });
+			expect(result.warnings).toBeUndefined();
+			expect(result.code).toBe(
+				"<!doctype html><meta charset=windows-1252><b>x</b>"
 			);
 		}
 	);
