@@ -318,6 +318,23 @@ describe("util/identifier", () => {
 		}
 	});
 
+	describe("normalizeOutputFilename", () => {
+		/** @type {[string, string][]} */
+		const cases = [
+			["js/../a.js", "a.js"],
+			["./a.js", "a.js"],
+			["../a.js", "../a.js"],
+			["a..js", "a..js"],
+			["js/..a.js", "js/..a.js"],
+			["js//a.js", "js/a.js"]
+		];
+		for (const [filename, expected] of cases) {
+			it(`should fold ${filename} to ${expected}`, () => {
+				expect(identifierUtil.normalizeOutputFilename(filename)).toBe(expected);
+			});
+		}
+	});
+
 	describe("escapeHashInPathRequest", () => {
 		// [input, expected]
 		/** @type {[string, string][]} */
