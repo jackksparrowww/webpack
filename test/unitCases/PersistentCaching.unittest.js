@@ -597,4 +597,57 @@ export default VALUE;
 			100000
 		);
 	}
+
+	it("does not reuse a cached JSON module across different output environments", async () => {
+		// Regression test for the code-generation cache key of `JsonGenerator`.
+		// An own `__proto__` key is emitted as the ES2015 `{ ["__proto__"]: ... }`
+		// when the target supports computed property keys, and as
+		// `JSON.parse('...')` otherwise (the only form that preserves an own
+		// `__proto__` on ES5 engines). `updateHash` has to feed that
+		// environment-derived decision into the module hash, or the persistent
+		// cache serves the ES2015 form to an ES5 target — a `SyntaxError` at
+		// parse time. See commit 869154af3d (PR #23366), which added the
+		// computed-key branch to `generate()` without updating `updateHash()`.
+		const hasOwnProto = (value) =>
+			Object.prototype.hasOwnProperty.call(value, "__proto__") &&
+			value.__proto__ === 1;
+
+		await updateSrc({
+			"index.js": `import data from "./data.json";\nexport default data;\n`,
+			// 16 chars: short enough that the `JSONParse` length gate stays off,
+			// so the only thing routing the output to `JSON.parse` is the env.
+			"data.json": '{"__proto__":1}'
+		});
+
+		// Build 1: a modern target fills the shared filesystem cache with the
+		// computed-key form `{ ["__proto__"]: 1 }`.
+		await compile();
+		const modernSource = await readFile(
+			path.resolve(outputPath, "main.js"),
+			"utf8"
+		);
+		expect(modernSource).toContain('["__proto__"]');
+		expect(hasOwnProto(execute())).toBe(true);
+
+		// Build 2: the same cache is reused against a target that cannot parse
+		// computed property keys. The cached modern form is a `SyntaxError`
+		// there, so the module hash has to invalidate it and the JSON module
+		// has to be regenerated as `JSON.parse('...')`.
+		await compile({
+			output: {
+				...config.output,
+				environment: {
+					...config.output.environment,
+					methodShorthand: false
+				}
+			}
+		});
+		const es5Source = await readFile(
+			path.resolve(outputPath, "main.js"),
+			"utf8"
+		);
+		expect(es5Source).toContain("JSON.parse(");
+		expect(es5Source).not.toContain('["__proto__"]');
+		expect(hasOwnProto(execute())).toBe(true);
+	}, 20000);
 });
