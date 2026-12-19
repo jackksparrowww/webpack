@@ -1092,6 +1092,20 @@ describe("htmlMinify — a page in another encoding", () => {
 		}
 	})();
 	const itShiftJis = decodesShiftJis ? it : it.skip;
+	// windows-1252 likewise, and only where its byte 0x80 reads as the euro sign
+	// (Node.js 20 reads latin1 there, so its door stays closed to the encoding)
+	const decodesWindows1252 = (() => {
+		try {
+			return (
+				new util.TextDecoder("windows-1252").encoding === "windows-1252" &&
+				new util.TextDecoder("windows-1252").decode(new Uint8Array([0x80])) ===
+					"€"
+			);
+		} catch (_err) {
+			return false;
+		}
+	})();
+	const itWindows1252 = decodesWindows1252 ? it : it.skip;
 
 	/**
 	 * @param {string} name the fixture's name past the shared prefix
@@ -1180,6 +1194,49 @@ describe("htmlMinify — a page in another encoding", () => {
 			expect.stringMatching(/^Left as written/)
 		]);
 	});
+
+	itWindows1252(
+		"screens an answer a renderer brings on a page whose own bytes need no decoding",
+		async () => {
+			// An all-ASCII, `&`-free windows-1252 page needs no decoding, yet its
+			// encoding is resolved so a renderer's answer holding a character it
+			// lacks (中) stays as written while one it has (é) is taken and re-encoded.
+			const render = (/** @type {string} */ source) =>
+				source
+					.replace("\\u4e2d", "\u4e2d")
+					.replace("\\u00e9", "\u00e9")
+					.replace(/ = /g, "=");
+			const result = await htmlMinify(
+				{
+					"page.html":
+						'<meta charset="windows-1252"><script>var s = "\\u4e2d"</script><script>var t = "\\u00e9"</script>'
+				},
+				undefined,
+				{ renderEmbeddedSource: render }
+			);
+			expect(result.warnings).toBeUndefined();
+			// the body whose answer needs 中 stays as written; é is re-encoded to 0xe9
+			expect(result.code).toBe(
+				'<meta charset=windows-1252><script>var s = "\\u4e2d"</script><script>var t="\u00e9"</script>'
+			);
+			// 中 is not written, neither as UTF-8 nor as a character reference
+			expect(result.code).not.toContain("中");
+			expect(result.code).not.toContain("&#");
+			// the same page with an unrelated `&` agrees, byte for byte
+			const withAmp = await htmlMinify(
+				{
+					"page.html":
+						'<meta charset="windows-1252"><p>a&amp;b</p><script>var s = "\\u4e2d"</script><script>var t = "\\u00e9"</script>'
+				},
+				undefined,
+				{ renderEmbeddedSource: render }
+			);
+			expect(withAmp.warnings).toBeUndefined();
+			expect(withAmp.code).toBe(
+				'<meta charset=windows-1252><p>a&b</p><script>var s = "\\u4e2d"</script><script>var t="\u00e9"</script>'
+			);
+		}
+	);
 });
 
 describe("htmlMinify export", () => {
